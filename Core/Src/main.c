@@ -22,6 +22,8 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
+#include <string.h>
+#include "calib_store.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -41,25 +43,37 @@
 
 /* Private variables ---------------------------------------------------------*/
 ADC_HandleTypeDef hadc1;
+DMA_HandleTypeDef hdma_adc1;
 
 I2C_HandleTypeDef hi2c1;
 I2C_HandleTypeDef hi2c3;
+
+TIM_HandleTypeDef htim6;
 
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
 #define N_CH 9
-uint16_t raw[N_CH];
+uint16_t adc_buf[N_CH];            /* DMA 每輪寫進來的 9 個 14 位元結果 */
+volatile uint32_t acc[N_CH];       /* 累加（中斷裡加） */
+volatile uint32_t acc_n;           /* 累加了幾輪 */
 
+static uint8_t  rx_byte;           /* UART 一次收 1 byte */
+static char     rx_line[64];       /* 組成一行 */
+static uint32_t rx_len;
+static char     cmd_line[64];      /* 收到完整一行後交給主迴圈 */
+static volatile uint8_t cmd_ready;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
+static void MX_DMA_Init(void);
 static void MX_ADC1_Init(void);
 static void MX_I2C1_Init(void);
 static void MX_I2C3_Init(void);
 static void MX_USART2_UART_Init(void);
+static void MX_TIM6_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -98,13 +112,19 @@ int main(void)
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
+  MX_DMA_Init();
   MX_ADC1_Init();
   MX_I2C1_Init();
   MX_I2C3_Init();
   MX_USART2_UART_Init();
+  MX_TIM6_Init();
   /* USER CODE BEGIN 2 */
-  HAL_ADCEx_Calibration_Start(&hadc1, ADC_SINGLE_ENDED);
-  /* USER CODE END 2 */
+  HAL_ADCEx_Calibration_Start(&hadc1, ADC_SINGLE_ENDED);   /* ADC 自我校正，要在啟動 ADC 之前 */
+  calib_init();                                            /* 開機讀 Flash 校正值 */
+  HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_buf, N_CH);    /* ADC 等 TIM6 觸發，結果由 DMA 搬 */
+  HAL_TIM_Base_Start(&htim6);                              /* 開始每 1 ms 觸發 */
+  HAL_UART_Receive_IT(&huart2, &rx_byte, 1);               /* 開始收指令 */
+  uint32_t t_last = HAL_GetTick();  /* USER CODE END 2 */
 
   /* Initialize leds */
   BSP_LED_Init(LED_GREEN);
@@ -117,25 +137,49 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    HAL_ADC_Start(&hadc1);
-    for (int i = 0; i < N_CH; i++) {
-      HAL_ADC_PollForConversion(&hadc1, 10);
-      raw[i] = HAL_ADC_GetValue(&hadc1);
-    }
-    HAL_ADC_Stop(&hadc1);
+	    /* (1) 有指令就處理 */
+	    if (cmd_ready) {
+	      char reply[200];
+	      int len = calib_command(cmd_line, reply, sizeof reply);
+	      cmd_ready = 0;
+	      if (len > 0) HAL_UART_Transmit(&huart2, (uint8_t *)reply, len, 200);
 
-    uint32_t vdda = __HAL_ADC_CALC_VREFANALOG_VOLTAGE(raw[8], ADC_RESOLUTION_12B); // mV
+	      /* 剛做過 Flash 抹除／寫入：CPU 停了約 22 ms，這段平均不完整，丟掉重算 */
+	      if (calib_flash_touched) {
+	        calib_flash_touched = 0;
+	        __disable_irq();
+	        for (int i = 0; i < N_CH; i++) acc[i] = 0;
+	        acc_n = 0;
+	        __enable_irq();
+	        t_last = HAL_GetTick();
+	      }
+	    }
 
-    char buf[160];
-    int n = snprintf(buf, sizeof buf, "%lu", HAL_GetTick());
-    for (int i = 0; i < 8; i++)
-      n += snprintf(buf + n, sizeof buf - n, ",%u", raw[i]);
-    n += snprintf(buf + n, sizeof buf - n, ",%u,%lu\r\n", raw[8], vdda);
-    HAL_UART_Transmit(&huart2, (uint8_t *)buf, n, 100);
+	    /* (2) 每 100 ms 輸出一行 */
+	    if (HAL_GetTick() - t_last >= 100) {
+	      t_last += 100;
 
-    HAL_Delay(100);
-  }
+	      uint32_t s[N_CH], n;
+	      __disable_irq();                                     /* 取值和清零之間不能被中斷插進來 */
+	      for (int i = 0; i < N_CH; i++) { s[i] = acc[i]; acc[i] = 0; }
+	      n = acc_n; acc_n = 0;
+	      __enable_irq();
+	      if (n == 0 || s[8] == 0) continue;
+
+	      /* VDDA（mV）：過取樣後 VREFINT 是 14 位元，VREFINT_CAL 是 12 位元 → 乘 4 對齊 */
+	      uint32_t vdda = (uint32_t)(3000ULL * (*VREFINT_CAL_ADDR) * 4ULL * n / s[8]);
+
+	      /* 輸出「總和」而不是平均：平均約 1600 筆，整數除法會丟掉小數位，交給電腦除 */
+	      char buf[200];
+	      int len = snprintf(buf, sizeof buf, "%lu,%lu", HAL_GetTick(), n);
+	      for (int i = 0; i < N_CH; i++)
+	        len += snprintf(buf + len, sizeof buf - len, ",%lu", s[i]);
+	      len += snprintf(buf + len, sizeof buf - len, ",%lu\r\n", vdda);
+	      HAL_UART_Transmit(&huart2, (uint8_t *)buf, len, 100);
+	    }
   /* USER CODE END 3 */
+
+  }
 }
 
 /**
@@ -224,15 +268,19 @@ static void MX_ADC1_Init(void)
   hadc1.Init.DataAlign = ADC_DATAALIGN_RIGHT;
   hadc1.Init.ScanConvMode = ADC_SCAN_ENABLE;
   hadc1.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
-  hadc1.Init.LowPowerAutoWait = ENABLE;
+  hadc1.Init.LowPowerAutoWait = DISABLE;
   hadc1.Init.ContinuousConvMode = DISABLE;
   hadc1.Init.NbrOfConversion = 9;
   hadc1.Init.DiscontinuousConvMode = DISABLE;
-  hadc1.Init.ExternalTrigConv = ADC_SOFTWARE_START;
-  hadc1.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_NONE;
-  hadc1.Init.DMAContinuousRequests = DISABLE;
-  hadc1.Init.Overrun = ADC_OVR_DATA_PRESERVED;
-  hadc1.Init.OversamplingMode = DISABLE;
+  hadc1.Init.ExternalTrigConv = ADC_EXTERNALTRIG_T6_TRGO;
+  hadc1.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_RISING;
+  hadc1.Init.DMAContinuousRequests = ENABLE;
+  hadc1.Init.Overrun = ADC_OVR_DATA_OVERWRITTEN;
+  hadc1.Init.OversamplingMode = ENABLE;
+  hadc1.Init.Oversampling.Ratio = ADC_OVERSAMPLING_RATIO_16;
+  hadc1.Init.Oversampling.RightBitShift = ADC_RIGHTBITSHIFT_2;
+  hadc1.Init.Oversampling.TriggeredMode = ADC_TRIGGEREDMODE_SINGLE_TRIGGER;
+  hadc1.Init.Oversampling.OversamplingStopReset = ADC_REGOVERSAMPLING_CONTINUED_MODE;
   if (HAL_ADC_Init(&hadc1) != HAL_OK)
   {
     Error_Handler();
@@ -242,7 +290,7 @@ static void MX_ADC1_Init(void)
   */
   sConfig.Channel = ADC_CHANNEL_5;
   sConfig.Rank = ADC_REGULAR_RANK_1;
-  sConfig.SamplingTime = ADC_SAMPLETIME_640CYCLES_5;
+  sConfig.SamplingTime = ADC_SAMPLETIME_247CYCLES_5;
   sConfig.SingleDiff = ADC_SINGLE_ENDED;
   sConfig.OffsetNumber = ADC_OFFSET_NONE;
   sConfig.Offset = 0;
@@ -318,6 +366,7 @@ static void MX_ADC1_Init(void)
   */
   sConfig.Channel = ADC_CHANNEL_VREFINT;
   sConfig.Rank = ADC_REGULAR_RANK_9;
+  sConfig.SamplingTime = ADC_SAMPLETIME_640CYCLES_5;
   if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
   {
     Error_Handler();
@@ -425,6 +474,44 @@ static void MX_I2C3_Init(void)
 }
 
 /**
+  * @brief TIM6 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM6_Init(void)
+{
+
+  /* USER CODE BEGIN TIM6_Init 0 */
+
+  /* USER CODE END TIM6_Init 0 */
+
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+
+  /* USER CODE BEGIN TIM6_Init 1 */
+
+  /* USER CODE END TIM6_Init 1 */
+  htim6.Instance = TIM6;
+  htim6.Init.Prescaler = 79;
+  htim6.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim6.Init.Period = 999;
+  htim6.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim6) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_UPDATE;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim6, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM6_Init 2 */
+
+  /* USER CODE END TIM6_Init 2 */
+
+}
+
+/**
   * @brief USART2 Initialization Function
   * @param None
   * @retval None
@@ -460,6 +547,22 @@ static void MX_USART2_UART_Init(void)
 }
 
 /**
+  * Enable DMA controller clock
+  */
+static void MX_DMA_Init(void)
+{
+
+  /* DMA controller clock enable */
+  __HAL_RCC_DMA1_CLK_ENABLE();
+
+  /* DMA interrupt init */
+  /* DMA1_Channel1_IRQn interrupt configuration */
+  HAL_NVIC_SetPriority(DMA1_Channel1_IRQn, 0, 0);
+  HAL_NVIC_EnableIRQ(DMA1_Channel1_IRQn);
+
+}
+
+/**
   * @brief GPIO Initialization Function
   * @param None
   * @retval None
@@ -481,7 +584,40 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+/* DMA 搬完一輪（9 個通道）時呼叫，在中斷裡執行，所以只做累加 */
+void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
+{
+  for (int i = 0; i < N_CH; i++) acc[i] += adc_buf[i];
+  acc_n++;
+}
 
+/* UART 收到 1 byte：組成一行，遇到換行就交給主迴圈 */
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+  if (huart->Instance == USART2) {
+    char c = (char)rx_byte;
+    if (c == '\n' || c == '\r') {
+      if (rx_len > 0 && !cmd_ready) {
+        memcpy(cmd_line, rx_line, rx_len);
+        cmd_line[rx_len] = '\0';
+        cmd_ready = 1;
+      }
+      rx_len = 0;
+    } else if (rx_len < sizeof rx_line - 1) {
+      rx_line[rx_len++] = c;
+    }
+    HAL_UART_Receive_IT(&huart2, &rx_byte, 1);   /* 繼續收下一個 byte */
+  }
+}
+
+/* 收資料出錯（例如溢位）時，HAL 會停止接收；這裡重新啟動 */
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+  if (huart->Instance == USART2) {
+    rx_len = 0;
+    HAL_UART_Receive_IT(&huart2, &rx_byte, 1);
+  }
+}
 /* USER CODE END 4 */
 
 /**
