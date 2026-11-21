@@ -119,12 +119,24 @@ int main(void)
   MX_USART2_UART_Init();
   MX_TIM6_Init();
   /* USER CODE BEGIN 2 */
+  /* PB3（D13，板上 LD3）設成輸出：用來驗證每 1 ms 完成一輪 */
+  GPIO_InitTypeDef g = {0};
+  __HAL_RCC_GPIOB_CLK_ENABLE();
+  g.Pin   = GPIO_PIN_3;
+  g.Mode  = GPIO_MODE_OUTPUT_PP;
+  g.Pull  = GPIO_NOPULL;
+  g.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOB, &g);
   HAL_ADCEx_Calibration_Start(&hadc1, ADC_SINGLE_ENDED);   /* ADC 自我校正，要在啟動 ADC 之前 */
   calib_init();                                            /* 開機讀 Flash 校正值 */
   HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_buf, N_CH);    /* ADC 等 TIM6 觸發，結果由 DMA 搬 */
   HAL_TIM_Base_Start(&htim6);                              /* 開始每 1 ms 觸發 */
   HAL_UART_Receive_IT(&huart2, &rx_byte, 1);               /* 開始收指令 */
-  uint32_t t_last = HAL_GetTick();  /* USER CODE END 2 */
+  uint32_t t_last = HAL_GetTick();
+  /* USER CODE END 2 */
+
+
+
 
   /* Initialize leds */
   BSP_LED_Init(LED_GREEN);
@@ -587,6 +599,7 @@ static void MX_GPIO_Init(void)
 /* DMA 搬完一輪（9 個通道）時呼叫，在中斷裡執行，所以只做累加 */
 void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
 {
+	HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_3);
   for (int i = 0; i < N_CH; i++) acc[i] += adc_buf[i];
   acc_n++;
 }
