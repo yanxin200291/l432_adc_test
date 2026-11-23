@@ -130,13 +130,10 @@ int main(void)
   HAL_ADCEx_Calibration_Start(&hadc1, ADC_SINGLE_ENDED);   /* ADC 自我校正，要在啟動 ADC 之前 */
   calib_init();                                            /* 開機讀 Flash 校正值 */
   HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_buf, N_CH);    /* ADC 等 TIM6 觸發，結果由 DMA 搬 */
-  HAL_TIM_Base_Start(&htim6);                              /* 開始每 1 ms 觸發 */
+  HAL_TIM_Base_Start_IT(&htim6);   /* 加 _IT：同時開更新中斷 UIE */
   HAL_UART_Receive_IT(&huart2, &rx_byte, 1);               /* 開始收指令 */
   uint32_t t_last = HAL_GetTick();
   /* USER CODE END 2 */
-
-
-
 
   /* Initialize leds */
   BSP_LED_Init(LED_GREEN);
@@ -189,9 +186,8 @@ int main(void)
 	      len += snprintf(buf + len, sizeof buf - len, ",%lu\r\n", vdda);
 	      HAL_UART_Transmit(&huart2, (uint8_t *)buf, len, 100);
 	    }
+  	  }
   /* USER CODE END 3 */
-
-  }
 }
 
 /**
@@ -599,9 +595,15 @@ static void MX_GPIO_Init(void)
 /* DMA 搬完一輪（9 個通道）時呼叫，在中斷裡執行，所以只做累加 */
 void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
 {
-	HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_3);
   for (int i = 0; i < N_CH; i++) acc[i] += adc_buf[i];
   acc_n++;
+  GPIOB->BRR = GPIO_PIN_3;          /* 這輪處理完：PB3 拉低（放最後一行） */
+}
+
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+  if (htim->Instance == TIM6)
+    GPIOB->BSRR = GPIO_PIN_3;       /* TIM6 觸發：PB3 拉高 */
 }
 
 /* UART 收到 1 byte：組成一行，遇到換行就交給主迴圈 */
