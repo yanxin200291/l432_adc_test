@@ -245,6 +245,9 @@ int calib_command(const char *line, char *reply, size_t n)
       len = snprintf(reply, n, "ERR,CALERASE,%08lX\r\n", (unsigned long)ferr);
     }
   }
+  else if (strcmp(line, "CALF?") == 0) {
+    len = snprintf(reply, n, "OK,CALF,%lu\r\n", (unsigned long)(ADC1->CALFACT & 0x7FUL));
+  }
   else {
     len = snprintf(reply, n, "ERR,UNKNOWN\r\n");
   }
