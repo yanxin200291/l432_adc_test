@@ -20,13 +20,13 @@
 
 #define CALIB_N_CH     8
 #define CALIB_MAGIC    0x314C4143UL      /* 'C','A','L','1'（little-endian） */
-#define CALIB_VERSION  1
+#define CALIB_VERSION  2                 /* 11/30：加入 ADC 校正因子 calfact（版本 1 的資料會被判為 BADMAGIC） */
 #ifndef CALIB_ADDR
 #define CALIB_ADDR     0x0803F800UL      /* Page 127 起點 */
 #endif
 #define CALIB_PAGE     127U
 
-/* 共 96 bytes ＝ 12 個 double word（Flash 一次寫 8 bytes） */
+/* 共 104 bytes ＝ 13 個 double word（Flash 一次寫 8 bytes） */
 typedef struct {
   uint32_t magic;               /* 有效標記 */
   uint16_t version;             /* 資料格式版本 */
@@ -36,6 +36,9 @@ typedef struct {
   float    gain[CALIB_N_CH];
   float    offset[CALIB_N_CH];
   uint32_t seq;                 /* 第幾次寫入（觀察抹寫次數；壽命 1 萬次，DS11451 表 51） */
+  uint32_t calfact;             /* 校正時使用的 ADC 單端校正因子 CALFACT_S（0–127）。
+                                   開機時寫回 ADC，讓偏移和校正當時相同（RM0394 第 389–390 頁 16.4.8） */
+  uint32_t reserved;            /* 補到 8 的倍數，固定為 0 */
   uint32_t crc;                 /* 前面所有 bytes 的 CRC-32（和 Python zlib.crc32 相同） */
 } calib_t;
 
@@ -55,8 +58,14 @@ typedef enum {
 extern calib_t        calib_active;   /* 目前使用的值（無效時為預設值） */
 extern calib_status_t calib_status;   /* 開機讀取結果 */
 extern volatile uint8_t calib_flash_touched;  /* 剛做過抹除／寫入（主程式用來丟掉那一段平均） */
+extern uint32_t       calib_calfact_boot;   /* 這次開機自我校正算出的 CALFACT_S（寫回前的值，觀察用） */
 
-void calib_init(void);
+void calib_init(void);          /* 要在 HAL_ADCEx_Calibration_Start 之後呼叫 */
+
+/* Flash 有效時：啟用 ADC、把校正時的 CALFACT_S 寫回。
+ * 要在 calib_init() 之後、HAL_ADC_Start_DMA() 之前呼叫。
+ * 回傳 1 ＝ 已寫回；0 ＝ Flash 無效，沿用這次開機的自我校正；-1 ＝ ADC 啟用逾時 */
+int  calib_apply_calfact(void);
 
 /* 處理一行指令（不含換行），回覆寫進 reply，回傳長度；不是校正指令回傳 0 */
 int  calib_command(const char *line, char *reply, size_t reply_size);

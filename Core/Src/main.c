@@ -80,7 +80,7 @@ static void MX_TIM6_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-/* 5-1 b reflash test 2026-11-30 */
+/* 5-1 b reflash test v2 2026-11-30 */
 /* USER CODE END 0 */
 
 /**
@@ -129,6 +129,7 @@ int main(void)
   HAL_GPIO_Init(GPIOB, &g);
   HAL_ADCEx_Calibration_Start(&hadc1, ADC_SINGLE_ENDED);   /* ADC 自我校正，要在啟動 ADC 之前 */
   calib_init();                                            /* 開機讀 Flash 校正值 */
+  calib_apply_calfact();                                   /* Flash 有效時寫回校正時的 ADC CALFACT（RM0394 p.390） */
   HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_buf, N_CH);    /* ADC 等 TIM6 觸發，結果由 DMA 搬 */
   HAL_TIM_Base_Start_IT(&htim6);   /* 加 _IT：同時開更新中斷 UIE */
   HAL_UART_Receive_IT(&huart2, &rx_byte, 1);               /* 開始收指令 */

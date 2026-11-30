@@ -10,6 +10,15 @@
  *   DS11451 第 103 頁 表 50：寫一個 double word 約 82–91 µs，抹一頁約 22–24.5 ms
  *   DS11451 第 103 頁 表 51：可抹寫 1 萬次
  *   RM0394 第 1607 頁 48.1：UID 在 0x1FFF 7590（96 位元）
+ *   RM0394 第 388–390 頁 16.4.8：ADC 自我校正算出 7 位元校正因子 CALFACT，ADC 斷電即遺失；
+ *                              可存起來，在 ADEN = 1、ADSTART = 0 時寫回（re-inject）
+ *   RM0394 第 391 頁 16.4.9：啟用 ADC 的步驟（清 ADRDY → 設 ADEN → 等 ADRDY）；
+ *                         ADCAL 結束後 4 個 ADC 時脈內不能設 ADEN
+ *   RM0394 第 483 頁 16.7.22：ADC_CALFACT，CALFACT_S 在 bit 6:0
+ *
+ * 版本 2（2026-11-30）：加入 calfact。實測同一顆晶片每次開機自我校正落在 66 或 67，
+ *   差 1 讀值就差約 0.58 mV（A0、300 mA），校正值的偏移 b 因此不固定。
+ *   改為：校正時記下 CALFACT_S、和 R、b 一起存，開機時寫回。
  */
 #include "calib_store.h"
 #include "main.h"          /* 帶進 stm32l4xx_hal.h */
@@ -24,6 +33,7 @@
 calib_t        calib_active;
 calib_status_t calib_status = CALIB_EMPTY;
 volatile uint8_t calib_flash_touched = 0;
+uint32_t       calib_calfact_boot = 0;
 
 static calib_t calib_staged;   /* CALW／CALT 先寫到這裡，CALSAVE 才進 Flash */
 
@@ -57,6 +67,12 @@ static void read_uid(uint32_t uid[3])
   uid[2] = u[2];
 }
 
+/* 目前 ADC 使用的單端校正因子 CALFACT_S（RM0394 第 483 頁） */
+static uint32_t read_calfact(void)
+{
+  return ADC1->CALFACT & 0x7FUL;
+}
+
 static void fill_defaults(calib_t *c)
 {
   memset(c, 0, sizeof *c);
@@ -68,6 +84,8 @@ static void fill_defaults(calib_t *c)
     c->gain[i]   = nominal_gain[i];
     c->offset[i] = 0.0f;
   }
+  c->calfact  = read_calfact();       /* 無效時：沿用這次開機的自我校正 */
+  c->reserved = 0;
 }
 
 /* 檢查 Flash 上那一頁的內容 */
@@ -75,7 +93,8 @@ static calib_status_t check_flash(const calib_t *f)
 {
   uint32_t uid[3];
   if (f->magic == 0xFFFFFFFFUL) return CALIB_EMPTY;
-  if (f->magic != CALIB_MAGIC || f->version != CALIB_VERSION || f->n_ch != CALIB_N_CH)
+  if (f->magic != CALIB_MAGIC || f->version != CALIB_VERSION || f->n_ch != CALIB_N_CH
+      || f->calfact > 0x7FUL)
     return CALIB_BADMAGIC;
   if (calib_crc32(f, offsetof(calib_t, crc)) != f->crc) return CALIB_BADCRC;
   read_uid(uid);
@@ -87,12 +106,36 @@ static calib_status_t check_flash(const calib_t *f)
 void calib_init(void)
 {
   const calib_t *f = (const calib_t *)CALIB_ADDR;
+  calib_calfact_boot = read_calfact();      /* 這次開機自我校正的結果 */
   calib_status = check_flash(f);
   if (calib_status == CALIB_OK)
     memcpy(&calib_active, f, sizeof calib_active);
   else
     fill_defaults(&calib_active);
   calib_staged = calib_active;
+}
+
+/* Flash 有效時把校正當時的 CALFACT_S 寫回 ADC（RM0394 第 390 頁 re-inject 步驟） */
+int calib_apply_calfact(void)
+{
+  uint32_t t0;
+  if (calib_status != CALIB_OK) return 0;
+
+  if (!LL_ADC_IsEnabled(ADC1)) {
+    /* ADCAL 結束後 4 個 ADC 時脈內不能設 ADEN（RM0394 第 391 頁）：80 MHz 下 50 ns，稍等即可 */
+    for (volatile int i = 0; i < 50; i++) { }
+    LL_ADC_ClearFlag_ADRDY(ADC1);
+    LL_ADC_Enable(ADC1);
+    t0 = HAL_GetTick();
+    while (!LL_ADC_IsActiveFlag_ADRDY(ADC1)) {
+      if (HAL_GetTick() - t0 > 10U) return -1;
+    }
+    LL_ADC_ClearFlag_ADRDY(ADC1);
+  }
+  /* 寫入條件：ADEN = 1、ADSTART = 0、JADSTART = 0（RM0394 第 483 頁）。
+   * 此時還沒呼叫 HAL_ADC_Start_DMA，ADSTART 為 0；下一次轉換開始時自動載入。 */
+  LL_ADC_SetCalibrationFactor(ADC1, LL_ADC_SINGLE_ENDED, calib_active.calfact);
+  return (read_calfact() == calib_active.calfact) ? 1 : -1;
 }
 
 int calib_erase(uint32_t *flash_err)
@@ -170,7 +213,9 @@ static float    u2f(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
 /*
  * 指令一覽（每行一個，結尾 \n）：
  *   INFO?                    → INFO,<UID0>,<UID1>,<UID2>,<VREFINT_CAL>,<狀態>
- *   CAL?                     → CAL,<狀態>,<seq>,<timestamp>,<crc>,<g0>,<o0>,…,<g7>,<o7>
+ *   CAL?                     → CAL,<狀態>,<seq>,<timestamp>,<crc>,<g0>,<o0>,…,<g7>,<o7>,<calfact>
+ *   CALF?                    → OK,CALF,<目前 CALFACT_S>,<這次開機自我校正值>,<使用中校正值的 calfact>
+ *   CALC,<0–127>             → OK,CALC,<值>        （要和 R、b 一起存的 CALFACT_S，十進位）
  *   CALW,<ch>,<g>,<o>        → OK,CALW,<ch>        （g、o 為 float 的 8 位 16 進位位元樣式）
  *   CALT,<unix秒>            → OK,CALT
  *   CALSAVE                  → OK,CALSAVE,<seq>,<crc>  或  ERR,CALSAVE,<步驟>,<Flash錯誤碼>
@@ -195,7 +240,7 @@ int calib_command(const char *line, char *reply, size_t n)
     for (int i = 0; i < CALIB_N_CH && len < (int)n; i++)
       len += snprintf(reply + len, n - len, ",%08lX,%08lX",
                       (unsigned long)f2u(c->gain[i]), (unsigned long)f2u(c->offset[i]));
-    if (len < (int)n) len += snprintf(reply + len, n - len, "\r\n");
+    if (len < (int)n) len += snprintf(reply + len, n - len, ",%lu\r\n", (unsigned long)c->calfact);
   }
   else if (strncmp(line, "CALW,", 5) == 0) {
     char *p;
@@ -212,6 +257,20 @@ int calib_command(const char *line, char *reply, size_t n)
       len = snprintf(reply, n, "ERR,CALW,FORMAT\r\n");
     }
   }
+  else if (strcmp(line, "CALF?") == 0) {
+    len = snprintf(reply, n, "OK,CALF,%lu,%lu,%lu\r\n", (unsigned long)read_calfact(),
+                   (unsigned long)calib_calfact_boot, (unsigned long)calib_active.calfact);
+  }
+  else if (strncmp(line, "CALC,", 5) == 0) {
+    char *p;
+    unsigned long v = strtoul(line + 5, &p, 10);
+    if (p != line + 5 && *p == '\0' && v <= 0x7FUL) {
+      calib_staged.calfact = (uint32_t)v;
+      len = snprintf(reply, n, "OK,CALC,%lu\r\n", v);
+    } else {
+      len = snprintf(reply, n, "ERR,CALC,FORMAT\r\n");
+    }
+  }
   else if (strncmp(line, "CALT,", 5) == 0) {
     calib_staged.timestamp = (uint32_t)strtoul(line + 5, NULL, 10);
     len = snprintf(reply, n, "OK,CALT\r\n");
@@ -222,6 +281,7 @@ int calib_command(const char *line, char *reply, size_t n)
     calib_staged.magic   = CALIB_MAGIC;
     calib_staged.version = CALIB_VERSION;
     calib_staged.n_ch    = CALIB_N_CH;
+    calib_staged.reserved = 0;
     read_uid(calib_staged.uid);
     calib_staged.seq = (calib_status == CALIB_OK) ? calib_active.seq + 1 : 1;
     r = calib_save(&calib_staged, &ferr);
@@ -244,9 +304,6 @@ int calib_command(const char *line, char *reply, size_t n)
     } else {
       len = snprintf(reply, n, "ERR,CALERASE,%08lX\r\n", (unsigned long)ferr);
     }
-  }
-  else if (strcmp(line, "CALF?") == 0) {
-    len = snprintf(reply, n, "OK,CALF,%lu\r\n", (unsigned long)(ADC1->CALFACT & 0x7FUL));
   }
   else {
     len = snprintf(reply, n, "ERR,UNKNOWN\r\n");
