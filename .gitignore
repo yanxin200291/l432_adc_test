@@ -4,3 +4,6 @@ Release/
 *.d
 *.elf
 *.map
+build/
+.clangd
+.vscode/c_cpp_properties.json
