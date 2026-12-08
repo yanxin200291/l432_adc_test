@@ -1,11 +1,11 @@
 > **這是副本，不是正本。**正本是 claude.ai Project「研究內容」的 `claude/HIL_EPS_研究架構與項目.md`。
 > - **claude.ai 對話中的 Claude**：不要讀本檔，請改用 Project 文件（project_read）。
-> - **本機 Claude Code**：可參考本檔，但內容可能比較舊（同步於 2026-12-07）；與使用者說的衝突時以使用者為準。
+> - **本機 Claude Code**：可參考本檔，但內容可能比較舊（同步於 2026-12-08）；與使用者說的衝突時以使用者為準。
 > - 請勿在此修改，修改一律在 claude.ai 進行。
 
 # EPS 測試平台（HIL／EGSE）：研究架構與項目
 
-最後更新：2026-12-07。
+最後更新：2026-12-08。
 
 本文件取代「HIL_EPS_研究背景.md」，原內容已全部併入。之後讀新論文、和教授討論後，都直接更新這份。本文件只放現行結論與待確認事項（第 17 節是唯一的待確認清單）。其他文件：
 
@@ -37,6 +37,8 @@
 | 〔DS〕 | 儀器／元件規格書（E4360、MCP4728、SM811K08TF、STM32L432 等，見第 18 節） | — |
 | 〔SCOE〕 | 商用衛星電源測試設備（Power SCOE）原廠資料：Terma、AMETEK Programmable Power、Atos（見第 18 節） | 產品頁與型錄，2026-12-05 |
 | 〔B19〕 | Barra, MIST EPS 功能測試，KTH 碩論，2019 | 部分（1.3、2.2、第 3 章、4.3.1、4.4、4.9、第 5 章、附錄第 III–IV 頁；筆記見 16.6） |
+| 〔J16〕 | Jordehi, PV 電池模型參數估計回顧，*Renewable and Sustainable Energy Reviews* 61, 2016（P18 參考文獻 [14]） | 部分（第 1–5 節中與單二極體模型、分類、目標函數相關部分；筆記見 16.7） |
+| 〔C22〕 | Changmai et al., PV 電池未知參數估計技術回顧，*Energies* 15, 7212, 2022 | 部分（第 1 節、第 3 節分類；筆記見 16.8） |
 
 新論文依序給代號（作者首字母＋年份），加到這張表與第 16、18 節。
 
@@ -293,10 +295,12 @@ E36731A（電流源）＋二極體串 ──→ [ EPS_V1：MPPT → 電池匯流
 - **比對對象**〔DS〕〔自〕：SM811K08TF 規格書第 2 頁「Current-Voltage Characteristics」（藍線 I-V、紅線 P-V）。
   - 這張圖是單一電池單元的數據：橫軸 × 24（3 片 × 每片 8 個單元）、縱軸電流密度 ÷ 41.3 × 0.335 A，換成 3S1P；或兩條曲線都正規化（V／Voc、I／Isc）直接疊圖比形狀。
   - 規格書目標值：Voc 5.53 V（單元約 0.69 V，3S 約 16.6 V）、Isc 335 mA、Vmp／Voc ≈ 0.807、Imp／Isc ≈ 0.940、FF ≈ 0.758。〔DS〕
+  - 量測條件：規格書所有數值在 1 sun（100 mW/cm²）、AM1.5、25 °C 下量得（第 1 頁）〔DS〕→ 本研究的照度係數 i ＝ 1 指地面標準光照；P18 的 i ＝ 1 為 AM0 1367 W/m²（約 1.37 sun，16.3）。
+  - 單元面積：規格書未列。第 3 頁外型圖為 4 × 4 ＝ 16 片、每片 21.50 × 18.47 mm（約 3.97 cm²）〔DS〕；配合 Voc ÷ 每單元 0.691 V ＝ 8，推為 8 串 2 並、每串聯單元約 7.94 cm²〔推〕；由 Isc ÷ Jsc 反推約 8.1 cm²，差約 2 %。數位化以 J ÷ Jsc × Isc 換算，不需面積，且短路電流必等於表格 0.335 A。
   - 輔助：「Open Circuit Voltage vs. Irradiance」檢查降照度時 Voc 是否跟著略降；溫度相關的圖不用（5.3）。
 
 **規格書曲線數位化與擬合**〔DS〕〔DS*〕〔自〕（2026-11-17 初版；2026-12-02 以 300 dpi 重新數位化並補上 Voc 尾段後更新，數據見實驗紀錄 §4）
-- 做法：把第 2 頁的 I-V 圖描成數據；V_cell ≤ 0.68 V 用藍線，以上藍線被紅線蓋住，改用紅線 P ÷ V；兩線重疊處差 < 0.1 mA/cm²。783 點，涵蓋到每單元 0.691 V。〔自〕
+- 做法：把第 2 頁的 I-V 圖描成數據；V_cell ≤ 0.68 V 用藍線，以上藍線被紅線蓋住，改用紅線 P ÷ V；兩線重疊處（0.60–0.68 V）差 0.04–0.11 mA/cm²。783 點（藍線 770、紅線 13），涵蓋到每單元 0.691 V；Jsc 取 V_cell < 0.3 V 平坦段的中位數 41.32 mA/cm²，模組電流 ＝ J ÷ Jsc × Isc（實驗紀錄 §4.1）。〔自〕
 - 用 SPS 的單二極體模型擬合（每個 SM811K08TF 模組視為一個 cell，8 個單元串聯），目標函數為各資料點電流誤差（÷ Isc）的 RMSE：〔DS*〕
 
 | 擬合方式 | 參數（每模組） | RMSE／最大誤差（% of Isc） | 3S1P Pmp |
@@ -312,9 +316,13 @@ E36731A（電流源）＋二極體串 ──→ [ EPS_V1：MPPT → 電池匯流
 - **使用這組參數的注意事項**〔自〕〔DS*〕（實驗紀錄 §4.3–§4.4）：
   1. **n 定不準**：n 在 1.60–1.80 之間，RMSE 都在最小值的 5 % 以內，Rs 跟著由 0.67 變到 0.41 Ω（n 與 Rs 互相抵換）。只看 1 sun 的 I-V 曲線無法精確決定 n；二極體實測 n（5.1）只能說落在這個範圍內。
   2. **隨目標函數改變**：改為最大誤差最小化時 n ≈ 1.84、Rs ≈ 0.38 Ω（最大誤差 1.93 → 1.11 %，RMSE 0.58 → 0.73 %）；改弧長權重時 n ≈ 1.87。合格標準看最大誤差時（8.2），要決定用哪一組。
-  3. **只適用 1 sun 的曲線形狀**：同一頁「Open Circuit Voltage vs. Irradiance」圖在 2–1000 W/m² 是直線，斜率約 0.078 V／decade（每單元），推得 n ≈ 1.32，和 I-V 擬合的 1.68 不同。規格書其他數值與溫度圖互相吻合，比較可能的原因是單二極體模型以單一 n 無法同時描述膝點形狀與 Voc 隨照度的變化〔推〕。只按比例縮放 Iph 推低照度時，0.1 sun 下模型 Voc 比規格書圖低約 0.49 V（3S1P），兩組 n 的 Pmp 差約 7.5 %〔推〕→ SPS 跑照度時間表（5.2）前要處理（第 17 節）。
+  3. **只適用 1 sun 的曲線形狀**：同一頁「Open Circuit Voltage vs. Irradiance」圖在 2–1000 W/m² 是直線，斜率約 0.078 V／decade（每單元），推得 n ≈ 1.32，和 I-V 擬合的 1.68 不同。兩張圖在 1 sun 一致（Voc–照度圖 1000 W/m² 每單元 0.691 V，與 I-V 曲線、表格相同），對不上的是照度降低時的斜率。可能原因有兩種，只看規格書分不出來〔推〕：(a) 兩張圖量測條件不同（低照度點的溫度、電池批次或光源），規格書未寫量測條件；其他圖與表格互相吻合，只說明沒有明顯錯誤。(b) 單二極體模型以單一 n 無法同時描述膝點形狀與 Voc 隨照度的變化；但依一般雙二極體理論，低電壓、小電流段應得到較大的 n，與數據（低照度 1.32、1 sun 1.68）方向相反，原因未明；1.68 也可能吸收了單元間串聯電阻分布或特性不一致等效應。實測可分辨：實測斜率接近 1.32 → (b)；接近 1.68 → (a)。只按比例縮放 Iph 推低照度時，0.1 sun 下模型 Voc 比規格書圖低約 0.49 V（3S1P），兩組 n 的 Pmp 差約 7.5 %〔推〕→ SPS 跑照度時間表（5.2）前要處理（第 17 節）。
 - 對二極體串的意義〔DS*〕〔推〕：每串 3 × 8 = 24 個單元，和二極體串顆數相當；擬合 n 落在整流二極體常見的 1.5–2 之間；3S1P 整片板子的等效 Rs ≈ 0.56 × 3 ≈ 1.68 Ω。
 - 擬合方法：以 Voc 反推 I0 的多組起點或隨機多起點的 least_squares 即可穩定到全域最佳；隨機單一起點有 30 % 會停在二極體不導通的直線解（實驗紀錄 §4.5）。〔自〕
+  - 文獻分類：PV 參數估計分為解析法（以規格書關鍵點列方程直接解）、最佳化法（參數為決策變數、以演算法最小化目標函數）與兩者混合〔J16〕第 3 節〔C22〕第 3 節。表格四點擬合屬解析法，整條曲線擬合屬最佳化法。RMSE 是文獻最常用的目標函數〔J16〕3.4 節、式 39〔C22〕式 25；Ipv 取 Isc 是常見簡化〔J16〕3.1 節。文獻的最佳化研究多用實測 I-V，規格書資料較少〔J16〕3.4 節；本研究沒有實測板，以規格書曲線數位化代替。〔自〕
+  - 求解：SciPy least_squares（信賴域 TRF、有限差分雅可比、ftol／xtol／gtol 10⁻⁸、max_nfev 20000），12 組起點（n0 ∈ {1.0, 1.5, 2.0, 3.0} × Rs0 ∈ {0.1, 0.5, 1.5 Ω}，I0 由 Voc 反推），取誤差最小者；搜尋範圍與重跑驗證見實驗紀錄 §4.2、§4.5。〔自〕
+  - PSO／GA／SA 對照（工程最佳化 HW3，各 6000 次函數計算、30 次）：單獨使用只有 0–7 % 到全域最佳，後接 least_squares 收尾 100 %（實驗紀錄 §4.5）；符合回顧所說 metaheuristic 可能停在局部最佳解〔C22〕第 1 節。文獻也有 metaheuristic 加梯度類方法的組合（GA＋內點法、SA＋Levenberg–Marquardt）〔J16〕3.2–3.3 節。這題是平滑的最小平方問題，梯度法多起點較有效率；成功率取決於計算預算與參數設定。〔自〕
+  - 整理成報告的 Claude Docs：「太陽能電池模型參數估計：從 P18 的空缺到 SM811K08TF 擬合」。
 - 檔案（在 Claude 對話中產生）：`sps_iv_3s2p.py`（SPS 程式的 Python 移植＋四點擬合）、`digitize_hi.py`（規格書曲線 300 dpi 數位化）、`ds_iv_hi.csv`、`ds_pv_hi.csv`（規格書曲線數據）、`fitcore.py`、`hw3_opt.py`（擬合）；11/17 初版為 `digitize.py`、`compare_ds.py`、`ds_iv.csv`、`lut_3s2p_fit_datasheet.csv`。3S1P 的 LUT 待以新參數產生。【待】
 
 - **調整曲線**【議】〔推〕：Rs 串在二極體串和受測物之間（膝點變圓、Vmp 下降，不改 Voc）；Rp 和二極體串並聯（平坦段變斜）。兩者都只會讓 FF 變低，不能讓膝點變尖。
@@ -1122,6 +1130,11 @@ G. M. Pettersson, M. Gruber, T.-A. Stana, S. Grahn, C. Fuglesang, "Solar Panel S
   - 圖 1（第 2 頁）四步流程中，前兩步（軌道模擬、電池片照度）不在論文範圍；MIST 展示用實驗室既有軌道模擬（含自我遮蔽），照度每 6 s 更新，且系統不限照度資料來源（第 8 頁）。
   - 第 6 頁內文把 ADC、DAC 的角色寫反（應為 ADC 讀電壓、DAC 設電流），以圖 1 與韌體為準。圖 1 的運放為 MC1458。
   - repo 範例 .mat 內容見 5.7；SEAM 的 P60 MPPT 約 5 Hz、反應 < 1 ms（第 9 頁）。
+- **2026-12-08 補讀：單二極體模型參數**
+  - P18 參數：Ipv ＝ 0.5009 × i A（i 以太陽常數為單位）、Vdt 0.1135 V、Idsat 10⁻¹⁰ A、Rp 400 Ω、Rs 0.001 Ω、Vbt 0.03 V、Ibsat 10⁻³ A；手動調整使曲線接近 Azur Space 3G30A 規格書 1E15 劑量後的輸出，未說明方法，只引〔J16〕（參考文獻 [14]）表示參數萃取屬另一研究領域。〔P18〕第 3 頁
+  - 參考文獻 [18] 為 Azur Space DB 0003401-01-01「3G30A」（2016-08-19；原連結失效，經 Wayback 存檔取得，已放入 Project）。第 2 頁 Electrical Data（AM0 1367 W/m²、28 °C）1E15 欄：Isc 501.3 mA、Voc 2512 mV、Vmp 2244 mV、Imp 485.1 mA；同頁 Temperature Gradients 1E15 欄 ΔVmp/ΔT −7.2 mV/°C、ΔImp/ΔT +0.28 mA/°C，乘 50 °C 正好得到 P18 第 4 頁註腳的 1.884 V、0.4991 A。〔DS〕現行版 DB 00010891-01（3G30-Advanced 4x8，2025）1E15 裸電池 Isc 501 mA 相同，但 Vmp 2230 mV、旁路二極體改外接，不可直接套用。〔DS〕
+  - 以 P18 參數代回式 1 與 1E15 欄比對：Isc −0.1 %、Voc +0.9 %、Vmp −2.4 %、Imp −2.8 %、Pmp −5.2 %，只對準 Isc、Voc。〔自〕推測手調方式〔推〕：Ipv 取 Isc；Vdt 0.1135 V 相當於三接面、28 °C 時每接面 n ≈ 1.46；Idsat 由 Voc 反推約 1.22 × 10⁻¹⁰ A 再取整為 10⁻¹⁰ A（Voc 因此高 22 mV）；Rs、Rp 設成幾乎不影響曲線的值。
+  - 選 1E15（表中劑量最高、衰退最多）的理由論文未說明，推測是用任務末期的保守情況。〔推〕
 
 ### 16.4 待讀
 - S. Barra, "Functional Testing of the Electrical Power System of the MIST Satellite," M.S. thesis, KTH, 2019（含 EPS-EGSE 架構、Solar Panel Simulator）→ 2026-12-07 已讀大部分，筆記移至 16.6；第 4 章其餘小節待讀。以下為原紀錄：2026-12-05 已讀 3.3 節與附錄（代號〔B19〕，用於 1.6）：3.3 節的 EPS-EGSE 是 ISIS 介面板，提供測試設備接點、I2C、切換線路與 3.3 V／5 V／Vbat 監看；太陽能模擬在 3.2 節、負載排程與紀錄在 3.4 節（MIST Test Interface）；其餘章節待讀；此論文用 P18 的 SPS 測 MIST 的 EPS，可看 SPS 實際用於 EPS 測試的方式。全文：s3vi.ndc.nasa.gov/ssri-kb/static/resources/FULLTEXT01%20(2).pdf（NASA 小衛星知識庫）。初看重點（2026-11-18）：3 台 SPS（12、12、24 V）對應 P31u 三個 MPPT 輸入；MATLAB 手動控制與即時軌道模擬；實測輸入功率曲線與理論吻合；未提 SPS 故障；校正見外部手冊
@@ -1133,6 +1146,8 @@ G. M. Pettersson, M. Gruber, T.-A. Stana, S. Grahn, C. Fuglesang, "Solar Panel S
 - SAGE 立方衛星 EGSE 文件中的 SPS 規格（電流源輸出的另一個自製 SPS，5.7）
 - 〔M24〕其餘章節（第 5、6 章：模型與數位控制器設計）
 - SpaceLab pv-emulator-hardware 的電路圖（hcs05A／hcs1A Howland 電流源，5.8）
+- B. R. Zaharatos, M. Campanelli, L. Tenorio, "On the estimability of the PV single-diode model parameters," *Statistical Analysis and Data Mining*, 2015（〔J16〕參考文獻 [32]；單二極體參數的可估計性，與 5.4「n 定不準」相關）
+- A. Jain, A. Kapoor, "Exact analytical solutions of the parameters of real solar cells using Lambert W-function," *Solar Energy Materials and Solar Cells* 81 (2), 2004（〔P18〕參考文獻 [15]；模型的 Lambert W 解）
 
 ### 16.5 〔M24〕Mendoza Solano（2024）
 F. D. Mendoza Solano，《Diseño de un simulador de arreglo solar para un sistema integrado de pruebas de potencia en CubeSats》，哥斯大黎加理工學院（TEC）機電工程學士論文，2024（CC BY-SA 4.0）；github.com/facundo097/IPTC_SAS。已讀第 1、3、4、9–11 章與程式結構。
@@ -1164,6 +1179,23 @@ S. Barra, "Functional Testing of the Electrical Power System of the MIST Satelli
 - **軌道測試結果**（4.4.2 第 35 頁）：輸入功率曲線與理論相符（受照約 11 min 爬升、最大約 40 min、蝕約 75 min）；電池每圈 +0.77 V（最佳）至 +0.15 V（最差）；接 SEUD＋CUBES 酬載後最差每圈 −0.32 V（4.5 節）；表 4.4 列出接線損耗。〔B19〕
 - **問題**（4.9 節）：數值溢位、關閉時仍有 50–100 mA 的非零電流。〔B19〕
 - **與本研究的關係**〔B19*〕：證明 P18 的 SPS 可直接用於整顆 EPS 的軌道功能測試，可作為週報中由「定電流＋二極體」過渡到 SPS 的依據；Barra 只看電池電壓趨勢，沒有逐路量測與能量守恆，是本研究的區隔點。
+
+### 16.7 〔J16〕Jordehi（2016）
+A. R. Jordehi, "Parameter estimation of solar photovoltaic (PV) cells: A review," *Renewable and Sustainable Energy Reviews*, vol. 61, pp. 354–371, 2016, doi:10.1016/j.rser.2016.03.049。P18 參考文獻 [14]。
+
+- **分類**：參數估計方法分三類——解析法（由規格書或 I-V 資料的關鍵點列方程直接解）、metaheuristic（把問題轉成最佳化問題，參數為決策變數）、解析與 metaheuristic 混合（通常光電流與飽和電流解析求出，其餘以最佳化求）。〔J16〕第 3 節
+- **解析法的缺點**：方程多為超越方程、難解；有時需初始估計、有收斂問題；部分方法需要規格書不提供的資料（如 Isc、Voc 處斜率）；常用簡化假設降低精度。〔J16〕3.1 節
+- **整體觀察**：單二極體模型最常用；多數研究用實測 I-V，少數用規格書或合成資料；RMSE 是最常用的目標函數；GA 最常用、PSO 次之；常見範圍 Rs 0–0.5 Ω、Rp 0–100 Ω、Ipv 0–1 A、Is 0–1 mA、a 1–2（針對 RTC France 單顆矽電池）。〔J16〕3.4 節
+- **好的估計方法應具備**：準確、對同一資料重複執行結果一致、對不同資料都適用、計算時間短。〔J16〕第 1 節
+- **作者指出的問題**：實測資料有雜訊，量測時溫度與照度可能變化，都影響估計精度。〔J16〕第 4 節
+- **與本研究的關係**〔J16*〕：提供 5.4 擬合方法的分類依據；其參數可估計性的參考文獻（見 16.4）與 5.4「n 定不準」直接相關。
+
+### 16.8 〔C22〕Changmai et al.（2022）
+P. Changmai, S. Deka, S. Kumar, T. S. Babu, B. Aljafari, B. Nastasi, "A Critical Review on the Estimation Techniques of the Solar PV Cell's Unknown Parameters," *Energies*, vol. 15, no. 19, 7212, 2022（CC BY）。
+
+- **分類**：解析演算法（3.1 節）、非解析演算法（非線性最佳化或演化演算法，3.2 節）、metaheuristic（3.3 節）；以 RMSE、MAE 等評估（式 25–29），常用 RTC France 電池與 Photowatt-PWP 201 模組的實測資料比較。〔C22〕
+- **作者觀察**：metaheuristic 可能停在局部最佳解，適應度函數設計不當會得到錯誤結果；解析與數值結合的方法較準、較快；Rsh 應列為迭代參數；用 NOCT 可改善不同溫度、照度下的準確度。〔C22〕第 1 節
+- **與本研究的關係**〔C22*〕：開放取用，可作為 5.4 最佳化法與 PSO／GA／SA 對照的文獻依據。
 
 ---
 
@@ -1199,7 +1231,7 @@ S. Barra, "Functional Testing of the Electrical Power System of the MIST Satelli
 - 二極體鎖在鋁板上再跑一次 hold，看散熱能把漂移壓到多少（5.3）
 - 是否做多個 Voc 檔位（5.3）
 - 整串焊好後，在 MPP 附近與開路附近各量實際 I-V 曲線，確認熱記憶的影響（5.3、5.4）
-- **照度改變時的太陽能板模型**【議】：Voc vs 照度圖推得 n ≈ 1.32，與 I-V 擬合的 n ≈ 1.68 不同（5.4 注意事項）。SPS 跑照度時間表前決定：同時擬合 I-V 與 Voc–照度、改用雙二極體模型，或實測實驗室的 3S1P 太陽能板（不同照度下的 Isc–Voc 可用 Fluke 289 量、不需照度計；暗態 I-V 用 E36731A）
+- **照度改變時的太陽能板模型**【議】：Voc vs 照度圖推得 n ≈ 1.32，與 I-V 擬合的 n ≈ 1.68 不同（5.4 注意事項）。SPS 跑照度時間表前決定：同時擬合 I-V 與 Voc–照度、改用雙二極體模型（依一般理論第二顆二極體影響低電壓段，不一定能解釋低照度 n 較小〔推〕），或實測實驗室的 3S1P 太陽能板（不同照度下的 Isc–Voc 可用 Fluke 289 量、不需照度計；暗態 I-V 用 E36731A）
 - LTspice 待補：`PV_SPS Td=100u`、`PV_DIODE Cout=10u／100u`；換上 3S1P 參數與 EPS_V1 實際 LT3652 元件值（電感、輸入電容、感測電阻、Vfb 分壓）重跑（5.9）
 - 查 LT3652 規格書「充電電流 vs. VIN_REG」：模擬與學姊實測的 VIN_REG 都在約 2.8 V，不是 2.7 V（5.9）
 - SPS（L432 版）待決定與待測（5.7）【議】：
@@ -1266,7 +1298,7 @@ S. Barra, "Functional Testing of the Electrical Power System of the MIST Satelli
 - 〔DS〕Keysight, *BE-3 Battery Emulator with Battery Profiler Software* Data Sheet（3123-1042.EN，2026-10-02）：E36731A 電源模式回讀準確度（電流 Low 0.1 A 檔 0.035 % ＋ 10 µA、Mid 2 A 檔 0.03 % ＋ 300 µA、High 20 A 檔 0.05 % ＋ 250 µA）、程式設定準確度（電流 0.035 % ＋ 1.5 mA），第 13 頁；隨附配件第 19 頁
 - 〔DS〕Keysight, *E4360 Modular Solar Array Simulators* Data Sheet（5989-8485EN）
 - 〔DS〕Microchip, *MCP4728* Data Sheet（12 位元四通道 I²C DAC，EEPROM、LDAC、位址設定）
-- 〔DS〕ANYSOLAR, *SM811K08TF* 規格書（Preliminary, Rev. Jun. 2026）：Voc 5.53 V、Isc 335 mA、Vmp 4.46 V、Imp 315 mA、Pmp 1405 mW、ΔVoc/ΔT −13.92 mV/K、ΔIsc/ΔT +152 µA/K；第 2 頁單元 I-V 特性曲線、Voc vs 溫度、Isc vs 溫度、Voc vs 照度、EQE。對照版本：SM811K08TF Rev. May 2021、SM811K08L（Rev. Jun. 2026）數值與第 2 頁圖相同，皆無單二極體模型參數
+- 〔DS〕ANYSOLAR, *SM811K08TF* 規格書（Preliminary, Rev. Jun. 2026）：Voc 5.53 V、Isc 335 mA、Vmp 4.46 V、Imp 315 mA、Pmp 1405 mW、ΔVoc/ΔT −13.92 mV/K、ΔIsc/ΔT +152 µA/K；第 1 頁量測條件 1 sun（100 mW/cm²）、AM1.5、25 °C；第 2 頁單元 I-V 特性曲線、Voc vs 溫度、Isc vs 溫度、Voc vs 照度、EQE；第 3 頁外型圖（16 片 21.50 × 18.47 mm）。對照版本：SM811K08TF Rev. May 2021、SM811K08L（Rev. Jun. 2026）數值與第 2 頁圖相同，皆無單二極體模型參數
 - 〔DS〕ST, *STM32L432KC* Data Sheet（DS11451 Rev 4）與 *RM0394* 參考手冊（Rev 5）：2 個 12-bit DAC 通道（PA4、PA5）；ADC：表 49（PLL VCO 96–344 MHz）、表 63（ADC 時脈 0.14–80 MHz）、表 64（取樣時間與最大訊號源阻抗）、表 67（ADC 準確度，VDDA ＝ VREF+、Range 1）；RM0394 第 453–454 頁（VREFINT 回推 VDDA、碼值換電壓公式）；Flash：RM0394 第 3 章（第 81–91 頁；表 8 Page 127 ＝ 0x0803 F800；第 82 頁 3.3.2 ECC；第 91 頁寫入與快取）、第 106–109 頁 FLASH_SR／FLASH_CR，DS11451 第 15 頁 3.4、第 103 頁表 50、51；UID：RM0394 第 1607 頁 48.1；ADC 自我校正與校正因子寫回：RM0394 第 388–390 頁 16.4.8、第 391 頁 16.4.9、第 483 頁 16.7.22 ADC_CALFACT；DMA：RM0394 第 302–303 頁圖 25、表 45；TIM6 更新中斷：RM0394 第 983–984 頁 TIMx_DIER、TIMx_SR；GPIO BSRR／BRR：RM0394 第 267–268、275、279 頁
 - 〔DS〕ST, *UM1956* NUCLEO-32 使用手冊（Rev 6）：腳位對照表 16、銲錫橋表 6–8
 - 〔DS〕ST, *AN2834* How to optimize the ADC accuracy（Rev 10）；中文版 DocID15067 譯自英文 Rev 3，頁碼與章節不同：英文第 9 頁 3.1.1、第 11 頁 3.1.2、第 13 頁 3.1.4、第 20 頁 4.1 ＝ 中文第 10 頁 2.1.1、第 12 頁 2.1.2、第 14–15 頁 2.1.4、第 22 頁 3.1
@@ -1277,6 +1309,9 @@ S. Barra, "Functional Testing of the Electrical Power System of the MIST Satelli
 - 〔DS〕PJRC, Teensy 3.2 產品頁與 End Of Life 公告（pjrc.com/store/teensy32.html）；Teensy 4.0／4.1 規格（pjrc.com/teensy/techspecs.html）
 - BIRDS-4 功率預算資料（Shrestha，Kyutech 投影片）
 - 〔P18〕G. M. Pettersson, M. Gruber, T.-A. Stana, S. Grahn, C. Fuglesang, "Solar Panel Simulation for Testing of Nanosatellite Power Systems," preprint submitted to *Acta Astronautica*, 2018；github.com/gustavmpettersson/Solar-Panel-Simulator
+- 〔DS〕Azur Space, *30% Triple Junction GaAs Solar Cell Assembly, Type 3G30A*, DB 0003401-01-01（2016-08-19）第 2 頁 Electrical Data、Temperature Gradients；〔P18〕參考文獻 [18]，原網址 azurspace.com/images/products/0003401-01-01_DB_3G30A.pdf 已失效，經 Wayback Machine 2021-04-24 存檔取得（Project 檔案 DB0003401_3G30A_規格書_2016.pdf）；對照現行版 DB 00010891-01（3G30-Advanced 4x8，2025）
+- 〔J16〕A. R. Jordehi, "Parameter estimation of solar photovoltaic (PV) cells: A review," *Renewable and Sustainable Energy Reviews*, vol. 61, pp. 354–371, 2016, doi:10.1016/j.rser.2016.03.049
+- 〔C22〕P. Changmai et al., "A Critical Review on the Estimation Techniques of the Solar PV Cell's Unknown Parameters," *Energies*, vol. 15, no. 19, 7212, 2022（mdpi.com/1996-1073/15/19/7212）
 - SAGE CubeSat, Solar Panel Simulator（SPS）規格：sage-docs.pages.dev/testing/ground-support-equipment/egse/pv-simulator
 - 〔M24〕F. D. Mendoza Solano, "Diseño de un simulador de arreglo solar para un sistema integrado de pruebas de potencia en CubeSats," Licenciatura thesis, Instituto Tecnológico de Costa Rica, 2024；github.com/facundo097/IPTC_SAS
 - SpaceLab (UFSC), pv-emulator-hardware（dev 分支）：github.com/spacelab-ufsc/pv-emulator-hardware
